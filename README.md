@@ -39,17 +39,17 @@ The React frontend communicates with the Express backend through REST APIs. The 
 
 ### Backend
 
+Open the first terminal:
+
 ```bash
 cd server
 npm install
 node server.js
 ```
 
-Backend default port: 5000.
-
 ### Frontend
 
-Open another terminal:
+Open a second terminal:
 
 ```bash
 cd client
@@ -57,8 +57,7 @@ npm install
 npm run dev
 ```
 
-Open the Vite URL shown in the terminal.
-
+Open the Vite URL displayed in the terminal.
 ## Workflows to Test
 
 1. Register and log in.
