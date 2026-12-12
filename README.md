@@ -1,64 +1,61 @@
-# ElectroProof – Digital Product Ownership & Verification
+ElectroProof – Digital Product Ownership & Verification
 
 ElectroProof is a web application designed to help users register electronic products, track warranty information, transfer ownership, and verify product details through QR codes.
 
-## Features
+Features
 
-- User registration and login
-- Product registration with image uploads
-- Edit and delete registered products
-- QR-code generation and public product verification
-- Ownership transfer requests and history
-- Warranty tracking
-- Purchase price and resale price tracking
-- Indicative resale value estimation
+* User registration and login
+* Product registration with image uploads
+* Edit and delete registered products
+* QR-code generation and public product verification
+* Ownership transfer requests and history
+* Warranty tracking
+* Purchase price and resale price tracking
+* Indicative resale value estimation
 
-## Technologies Used
+Technologies Used
 
-- **Frontend:** React.js, JavaScript, CSS
-- **Backend:** Node.js, Express.js
-- **Database:** MongoDB (planned integration)
-- **Authentication:** JWT and bcryptjs
-- **File Uploads:** Multer
-- **QR Codes:** qrcode.react
+* Frontend: React.js, JavaScript, CSS, Vite
+* Backend: Node.js, Express.js
+* Database: MongoDB (planned integration)
+* Authentication: JWT and bcryptjs
+* File Uploads: Multer
+* QR Codes: qrcode.react
 
-## Architecture
+Architecture
 
 ElectroProof is designed around the MERN stack (MongoDB, Express.js, React.js, and Node.js).
 
-The React frontend communicates with the Express backend through REST APIs. The current implementation uses local JSON files for data persistence. MongoDB Atlas connection setup has been attempted but is not yet operational.
+The React frontend communicates with the Express backend through REST APIs. The current implementation uses local JSON files for data persistence. MongoDB Atlas connection setup has been attempted but is not yet operational due to an SSL connection issue.
 
-## Project Structure
+Project Structure
 
-- `client/` – React frontend
-- `server/` – Node.js and Express backend
-- `server/data/` – Local JSON data storage
-- `server/uploads/` – Uploaded product images
+* client/ – React frontend
+* server/ – Node.js and Express backend
+* server/data/ – Local JSON data storage
+* server/uploads/ – Uploaded product images
 
-## How to Run
+How to Run
 
-### Backend
+Backend
 
 Open the first terminal:
 
-```bash
 cd server
 npm install
 node server.js
-```
 
-### Frontend
+Frontend
 
 Open a second terminal:
 
-```bash
 cd client
 npm install
 npm run dev
-```
 
 Open the Vite URL displayed in the terminal.
-## Workflows to Test
+
+Workflows to Test
 
 1. Register and log in.
 2. Register an electronic product.
@@ -68,21 +65,102 @@ Open the Vite URL displayed in the terminal.
 6. Request and process an ownership transfer.
 7. Check warranty information and ownership history.
 
-## Known Limitations
+Code0 AI-Assisted Development Activities
 
-- MongoDB Atlas integration is not yet operational.
-- Current data persistence uses local JSON files.
-- Uploaded images are stored locally.
-- Resale value estimation is indicative, not based on live market data.
+The Code0 extension in Visual Studio Code was used to analyze and review the existing ElectroProof source code. Four analysis activities were completed. These activities were performed without modifying project files.
 
-## Future Improvements
+Activity 1: Project Architecture and Code Analysis
 
-- Complete MongoDB database integration.
-- Deploy the application online.
-- Add automated testing.
-- Improve security and validation.
-- Add cloud image storage.
+Objective: Understand the existing project structure and implementation.
 
-## AI Development Tool
+Areas analyzed:
 
-Code0 usage, prompts, and independently verified outcomes will be documented after completing the actual development activities using the Code0 VS Code extension.
+* React frontend architecture and components.
+* Express.js backend API routes.
+* User registration, login, and JWT authentication.
+* Product information and ownership transfer storage.
+* QR-code generation and public verification.
+* Current limitations and possible improvements.
+
+Outcome: Obtained an overview of the frontend, backend, authentication, JSON-based storage, QR verification, and areas for future improvement.
+
+Activity 2: Backend Security Review
+
+Objective: Review backend code, especially server/server.js, for security and data-validation concerns.
+
+Areas analyzed:
+
+* JWT secret handling and authentication.
+* Password hashing and security.
+* CORS configuration.
+* Product ownership and transfer authorization.
+* File upload security.
+* Input validation and error handling.
+
+Outcome: Identified security concerns and improvement recommendations, including the hardcoded fallback JWT secret, unrestricted CORS configuration, and additional file validation and input validation measures.
+
+Activity 3: Frontend Code Review
+
+Objective: Analyze the React frontend implementation and user workflows.
+
+Areas analyzed:
+
+* Component structure and organization.
+* Frontend-to-backend API communication.
+* JWT token storage and authentication handling.
+* Product registration, editing, and deletion.
+* Ownership transfer and QR verification workflows.
+* Loading states, error handling, and form validation.
+* Accessibility and user experience.
+
+Outcome: Identified areas for improvement, including large component files, hardcoded API configuration, response handling, form validation, and accessibility.
+
+Activity 4: Manual Testing Checklist
+
+Objective: Prepare a manual testing plan based on the existing project source code.
+
+Areas covered:
+
+* User registration and login.
+* Invalid registration and login inputs.
+* Product registration, editing, and deletion.
+* Product image uploads.
+* Warranty and resale price estimation.
+* Ownership transfer requests, acceptance, and rejection.
+* Ownership history.
+* QR-code generation and public verification.
+* Unauthorized API access and invalid JWT tokens.
+* Error handling and edge cases.
+
+Outcome: Generated a proposed manual testing checklist containing 77 test cases with test steps, expected results, and pass/fail criteria.
+
+Note: The checklist is a proposed testing plan. These 77 manual test cases have not been executed.
+
+Verification Performed
+
+The following technical checks were performed separately from the Code0 analysis activities:
+
+* Frontend production build completed successfully using npm.cmd run build.
+* Backend JavaScript syntax check completed successfully using node --check server.js.
+* Backend server started successfully.
+* Frontend development server was accessible at the Vite local URL.
+* Git repository was pushed to GitHub successfully.
+
+Automated testing: A backend automated test suite has not yet been implemented. The current npm test command is a placeholder.
+
+Known Limitations
+
+* MongoDB Atlas integration is not yet operational.
+* Current data persistence uses local JSON files.
+* Uploaded images are stored locally.
+* Resale value estimation is indicative and not based on live market data.
+* Automated backend tests are not implemented.
+
+Future Improvements
+
+* Complete MongoDB database integration.
+* Deploy the application online.
+* Implement automated testing.
+* Improve security and input validation.
+* Add cloud image storage.
+* Improve frontend component organization and accessibility.
