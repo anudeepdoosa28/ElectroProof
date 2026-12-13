@@ -1,7 +1,7 @@
 
 import { useEffect, useState } from 'react'
 
-const API = 'http://192.168.1.5:5000'
+const API = import.meta.env.VITE_API_URL || 'http://localhost:5000'
 
 export default function Verify() {
   const [data, setData] = useState(null)
