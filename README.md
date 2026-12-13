@@ -164,3 +164,37 @@ Future Improvements
 * Improve security and input validation.
 * Add cloud image storage.
 * Improve frontend component organization and accessibility.
+## AI Development Experience – Code0
+
+During the development of ElectroProof, I used the Code0 VS Code extension to understand the existing codebase, review implementation quality, and prepare testing documentation.
+
+I completed the following four activities:
+
+### Activity 1: Project Architecture and Code Analysis
+- **Task:** Analyse the ElectroProof project architecture and understand the frontend, backend, API structure, and database integration.
+- **How Code0 helped:** Assisted in understanding the project structure and relationships between its major components.
+- **Independent verification:** Reviewed the existing React components, Express routes, and MongoDB integration in the source code.
+- **Outcome:** Improved my understanding of the complete MERN application architecture.
+
+### Activity 2: Backend Security Review
+- **Task:** Review the Node.js and Express backend for potential security concerns.
+- **How Code0 helped:** Assisted in reviewing backend implementation and identifying areas that deserved security attention.
+- **Independent verification:** Examined the backend source code and existing authentication, authorization, and API-handling logic.
+- **Outcome:** Gained a clearer understanding of backend security considerations and areas requiring attention.
+
+### Activity 3: Frontend Code Review
+- **Task:** Review the React frontend code and its implementation.
+- **How Code0 helped:** Assisted in analysing frontend structure, component implementation, and code quality.
+- **Independent verification:** Reviewed the React application and ran the Vite production build successfully.
+- **Outcome:** Improved understanding of frontend structure and maintainability.
+
+### Activity 4: Manual Testing Checklist Generation
+- **Task:** Generate a comprehensive manual testing checklist for ElectroProof.
+- **How Code0 helped:** Generated 77 proposed manual test cases covering application workflows and functionality.
+- **Independent verification:** Manually tested the major application workflows, including registration, login, product registration, QR verification, editing, ownership transfers, ownership history, and deletion.
+- **Outcome:** Obtained a structured testing checklist and successfully verified the major application workflows. The 77 generated test cases were not all individually executed.
+
+### My Experience
+Code0 helped me understand my codebase, review implementation decisions, and organise testing activities. I used my own understanding of the application to inspect the code, run the application, build the frontend, and manually verify its core functionality.
+
+I treated AI-generated suggestions as assistance and independently checked the application's behaviour rather than assuming every suggestion was correct.
