@@ -257,3 +257,28 @@ I independently inspected the source code, ran the application, completed the pr
 ## Project Status
 
 The core application workflows have been implemented and manually tested. The project is currently running in a local development environment, with cloud deployment planned as the next phase.
+## Application Screenshots
+
+### 1. Login Page
+![Login Page](screenshots/login%20page.png)
+
+### 2. Dashboard
+![Dashboard](screenshots/Dashboard.png)
+
+### 3. My Products
+![My Products](screenshots/My%20Products.png)
+
+### 4. Register Product
+![Register Product](screenshots/Register%20Product.png)
+
+### 5. QR Code
+![QR Code](screenshots/QR%20Code.png)
+
+### 6. Transfer Ownership
+![Transfer Ownership](screenshots/Transfer%20Ownership.png)
+
+### 7. Accept Approval
+![Accept Approval](screenshots/Accept%20Approval.png)
+
+### 8. Product History
+![Product History](screenshots/Product%20History.png)
