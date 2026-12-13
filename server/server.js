@@ -8,22 +8,24 @@ const path = require('path')
 const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 const multer = require('multer')
+const mongoose = require('mongoose')
 const { randomUUID } = require('crypto')
 
 const app = express()
 const PORT = process.env.PORT || 5000
 const JWT_SECRET = process.env.JWT_SECRET || 'electroproof-local-demo-secret'
+const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/electroproof'
 
 app.use(cors())
 app.use(express.json())
 
-const dataFolder = path.join(__dirname, 'data')
 const uploadFolder = path.join(__dirname, 'uploads')
+const dataFolder = path.join(__dirname, 'data')
 const usersFile = path.join(dataFolder, 'users.json')
 const productsFile = path.join(dataFolder, 'products.json')
 const transfersFile = path.join(dataFolder, 'transfers.json')
 
-for (const folder of [dataFolder, uploadFolder]) {
+for (const folder of [uploadFolder, dataFolder]) {
   if (!fs.existsSync(folder)) fs.mkdirSync(folder, { recursive: true })
 }
 
@@ -31,18 +33,107 @@ for (const file of [usersFile, productsFile, transfersFile]) {
   if (!fs.existsSync(file)) fs.writeFileSync(file, '[]')
 }
 
-function readData(file) {
-  return JSON.parse(fs.readFileSync(file, 'utf8'))
+function readLegacyData(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    console.error(`Could not read legacy data file ${path.basename(file)}:`, error.message)
+    return []
+  }
 }
 
-function saveData(file, data) {
-  fs.writeFileSync(file, JSON.stringify(data, null, 2))
+const flexibleOptions = {
+  strict: false,
+  versionKey: false,
+  minimize: false
 }
 
-app.use('/uploads', express.static(uploadFolder))
+const userSchema = new mongoose.Schema({
+  _id: { type: String },
+  id: { type: String, required: true },
+  name: String,
+  email: { type: String, required: true, lowercase: true, trim: true },
+  passwordHash: { type: String, required: true }
+}, flexibleOptions)
+
+const productSchema = new mongoose.Schema({
+  _id: { type: String },
+  userId: { type: String, required: true },
+  name: String,
+  ownershipHistory: { type: Array, default: [] }
+}, flexibleOptions)
+
+const transferSchema = new mongoose.Schema({
+  _id: { type: String },
+  id: { type: String, required: true },
+  productId: { type: String, required: true },
+  fromUserId: String,
+  toUserId: String,
+  status: String
+}, flexibleOptions)
+
+const migrationSchema = new mongoose.Schema({
+  _id: String,
+  completedAt: Date
+}, { versionKey: false })
+
+const User = mongoose.models.User || mongoose.model('User', userSchema)
+const Product = mongoose.models.Product || mongoose.model('Product', productSchema)
+const Transfer = mongoose.models.Transfer || mongoose.model('Transfer', transferSchema)
+const Migration = mongoose.models.Migration || mongoose.model('Migration', migrationSchema)
+
+async function migrateLegacyJsonOnce() {
+  const migrationId = 'legacy-json-import-v1'
+  const alreadyMigrated = await Migration.findById(migrationId).lean()
+
+  if (alreadyMigrated) {
+    console.log('Legacy JSON import already completed.')
+    return
+  }
+
+  const users = readLegacyData(usersFile)
+  const products = readLegacyData(productsFile)
+  const transfers = readLegacyData(transfersFile)
+
+  if (users.length && await User.countDocuments() === 0) {
+    await User.insertMany(users.map(user => ({
+      ...user,
+      _id: user.id || user._id || randomUUID(),
+      id: user.id || user._id
+    })))
+    console.log(`Imported ${users.length} users from JSON.`)
+  }
+
+ if (products.length && await Product.countDocuments() === 0) {
+  const fallbackUserId = users[0]?.id || users[0]?._id
+
+  if (!fallbackUserId) {
+    throw new Error('No user found for product migration.')
+  }
+
+  await Product.insertMany(products.map(product => ({
+    ...product,
+    _id: String(product._id || randomUUID()),
+    userId: product.userId || fallbackUserId
+  })))
+
+  console.log(`Imported ${products.length} products from JSON.`)
+}
+
+  if (transfers.length && await Transfer.countDocuments() === 0) {
+    await Transfer.insertMany(transfers.map(transfer => ({
+      ...transfer,
+      _id: transfer.id || transfer._id || randomUUID(),
+      id: transfer.id || transfer._id
+    })))
+    console.log(`Imported ${transfers.length} transfers from JSON.`)
+  }
+
+  await Migration.create({ _id: migrationId, completedAt: new Date() })
+  console.log('Legacy JSON import check completed. Original JSON files were preserved.')
+}
 
 // PRICE ESTIMATION
-// This is a demo depreciation model, not a live marketplace price feed.
 
 function calculateEstimatedMarketPrice(purchasePrice, purchaseDate, category, condition) {
   const price = Number(purchasePrice)
@@ -120,7 +211,6 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp']
-
     if (allowed.includes(file.mimetype)) cb(null, true)
     else cb(new Error('Only JPG, PNG and WEBP images are allowed'))
   }
@@ -151,6 +241,8 @@ function authenticate(req, res, next) {
   }
 }
 
+app.use('/uploads', express.static(uploadFolder))
+
 app.get('/', (req, res) => {
   res.send('ElectroProof Backend is running!')
 })
@@ -170,10 +262,10 @@ app.post('/api/auth/register', async (req, res) => {
       })
     }
 
-    const users = readData(usersFile)
     const normalizedEmail = email.trim().toLowerCase()
+    const existingUser = await User.findOne({ email: normalizedEmail }).lean()
 
-    if (users.find(u => u.email === normalizedEmail)) {
+    if (existingUser) {
       return res.status(409).json({
         message: 'Email already registered. Please log in.'
       })
@@ -186,15 +278,17 @@ app.post('/api/auth/register', async (req, res) => {
       passwordHash: await bcrypt.hash(password, 10)
     }
 
-    users.push(user)
-    saveData(usersFile, users)
+    await User.create({ ...user, _id: user.id })
 
     res.status(201).json({
       token: createToken(user),
       user: { id: user.id, name: user.name, email: user.email }
     })
   } catch (error) {
-    console.error(error)
+    console.error('Registration error:', error)
+    if (error.code === 11000) {
+      return res.status(409).json({ message: 'Email already registered. Please log in.' })
+    }
     res.status(500).json({ message: 'Registration failed' })
   }
 })
@@ -208,9 +302,9 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(400).json({ message: 'Enter email and password' })
     }
 
-    const user = readData(usersFile).find(
-      u => u.email === email.trim().toLowerCase()
-    )
+    const user = await User.findOne({
+      email: email.trim().toLowerCase()
+    }).lean()
 
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
       return res.status(401).json({ message: 'Invalid email or password' })
@@ -221,35 +315,40 @@ app.post('/api/auth/login', async (req, res) => {
       user: { id: user.id, name: user.name, email: user.email }
     })
   } catch (error) {
-    console.error(error)
+    console.error('Login error:', error)
     res.status(500).json({ message: 'Login failed' })
   }
 })
 
 // CURRENT USER
-app.get('/api/auth/me', authenticate, (req, res) => {
-  const user = readData(usersFile).find(u => u.id === req.user.id)
+app.get('/api/auth/me', authenticate, async (req, res) => {
+  try {
+    const user = await User.findOne({ id: req.user.id }).lean()
 
-  if (!user) return res.status(404).json({ message: 'User not found' })
+    if (!user) return res.status(404).json({ message: 'User not found' })
 
-  res.json({ id: user.id, name: user.name, email: user.email })
+    res.json({ id: user.id, name: user.name, email: user.email })
+  } catch (error) {
+    console.error('Current user error:', error)
+    res.status(500).json({ message: 'Unable to load user' })
+  }
 })
 
 // GET MY PRODUCTS
-app.get('/api/products', authenticate, (req, res) => {
-  const products = readData(productsFile)
-    .filter(p => p.userId === req.user.id)
-    .map(p => ({ ...p, ...getProductPrices(p) }))
-
-  res.json(products)
+app.get('/api/products', authenticate, async (req, res) => {
+  try {
+    const products = await Product.find({ userId: req.user.id }).lean()
+    res.json(products.map(product => ({ ...product, ...getProductPrices(product) })))
+  } catch (error) {
+    console.error('Get products error:', error)
+    res.status(500).json({ message: 'Unable to load products' })
+  }
 })
 
 // ADD PRODUCT WITH IMAGE AND PRICE DETAILS
-app.post('/api/products', authenticate, upload.single('image'), (req, res) => {
+app.post('/api/products', authenticate, upload.single('image'), async (req, res) => {
   try {
-    const products = readData(productsFile)
-    const users = readData(usersFile)
-    const owner = users.find(u => u.id === req.user.id)
+    const owner = await User.findOne({ id: req.user.id }).lean()
     const now = new Date().toISOString()
 
     const purchasePrice = Number(req.body.purchasePrice)
@@ -296,29 +395,25 @@ app.post('/api/products', authenticate, upload.single('image'), (req, res) => {
       product.condition
     )
 
-    products.push(product)
-    saveData(productsFile, products)
-
+    await Product.create(product)
     res.status(201).json(product)
   } catch (error) {
-    console.error(error)
+    console.error('Product registration error:', error)
     res.status(500).json({ message: 'Product registration failed' })
   }
 })
 
-// UPDATE PRODUCT; OLD IMAGE IS KEPT IF NO NEW IMAGE IS SELECTED
-app.put('/api/products/:id', authenticate, upload.single('image'), (req, res) => {
+// UPDATE PRODUCT
+app.put('/api/products/:id', authenticate, upload.single('image'), async (req, res) => {
   try {
-    const products = readData(productsFile)
-    const index = products.findIndex(
-      p => p._id === req.params.id && p.userId === req.user.id
-    )
+    const old = await Product.findOne({
+      _id: req.params.id,
+      userId: req.user.id
+    }).lean()
 
-    if (index === -1) {
+    if (!old) {
       return res.status(404).json({ message: 'Product not found' })
     }
-
-    const old = products[index]
 
     const purchasePrice = req.body.purchasePrice === undefined
       ? Number(old.purchasePrice || 0)
@@ -343,7 +438,7 @@ app.put('/api/products/:id', authenticate, upload.single('image'), (req, res) =>
       })
     }
 
-    products[index] = {
+    const updated = {
       ...old,
       ...req.body,
       _id: old._id,
@@ -353,258 +448,294 @@ app.put('/api/products/:id', authenticate, upload.single('image'), (req, res) =>
       condition: req.body.condition || old.condition || 'Good',
       warrantyMonths: Number(req.body.warrantyMonths || old.warrantyMonths || 12),
       image: req.file ? `/uploads/${req.file.filename}` : (old.image || null),
-      ownershipHistory: old.ownershipHistory
+      ownershipHistory: old.ownershipHistory || []
     }
 
-    products[index].estimatedMarketPrice = calculateEstimatedMarketPrice(
-      products[index].purchasePrice,
-      products[index].purchaseDate,
-      products[index].category,
-      products[index].condition
+    updated.estimatedMarketPrice = calculateEstimatedMarketPrice(
+      updated.purchasePrice,
+      updated.purchaseDate,
+      updated.category,
+      updated.condition
     )
 
-    saveData(productsFile, products)
-    res.json(products[index])
+    await Product.replaceOne({ _id: old._id }, updated)
+    res.json(updated)
   } catch (error) {
-    console.error(error)
+    console.error('Product update error:', error)
     res.status(500).json({ message: 'Product update failed' })
   }
 })
 
 // DELETE PRODUCT
-app.delete('/api/products/:id', authenticate, (req, res) => {
-  const products = readData(productsFile)
-  const product = products.find(
-    p => p._id === req.params.id && p.userId === req.user.id
-  )
+app.delete('/api/products/:id', authenticate, async (req, res) => {
+  try {
+    const product = await Product.findOne({
+      _id: req.params.id,
+      userId: req.user.id
+    }).lean()
 
-  if (!product) {
-    return res.status(404).json({ message: 'Product not found' })
+    if (!product) {
+      return res.status(404).json({ message: 'Product not found' })
+    }
+
+    await Product.deleteOne({ _id: product._id })
+
+    if (product.image) {
+      const imagePath = path.join(uploadFolder, path.basename(product.image))
+      if (fs.existsSync(imagePath)) fs.unlinkSync(imagePath)
+    }
+
+    res.json({ message: 'Product deleted successfully' })
+  } catch (error) {
+    console.error('Product delete error:', error)
+    res.status(500).json({ message: 'Product deletion failed' })
   }
-
-  saveData(productsFile, products.filter(p => p._id !== req.params.id))
-
-  if (product.image) {
-    const imagePath = path.join(uploadFolder, path.basename(product.image))
-    if (fs.existsSync(imagePath)) fs.unlinkSync(imagePath)
-  }
-
-  res.json({ message: 'Product deleted successfully' })
 })
 
 // SEND TRANSFER REQUEST
-app.post('/api/transfers', authenticate, (req, res) => {
-  const { productId, recipientEmail } = req.body
+app.post('/api/transfers', authenticate, async (req, res) => {
+  try {
+    const { productId, recipientEmail } = req.body
 
-  if (!productId || !recipientEmail) {
-    return res.status(400).json({
-      message: 'Product and recipient email are required'
+    if (!productId || !recipientEmail) {
+      return res.status(400).json({
+        message: 'Product and recipient email are required'
+      })
+    }
+
+    const product = await Product.findOne({
+      _id: productId,
+      userId: req.user.id
+    }).lean()
+
+    if (!product) {
+      return res.status(404).json({ message: 'Your product was not found' })
+    }
+
+    const recipient = await User.findOne({
+      email: recipientEmail.trim().toLowerCase()
+    }).lean()
+
+    if (!recipient) {
+      return res.status(404).json({
+        message: 'Recipient account does not exist. Ask them to register first.'
+      })
+    }
+
+    if (recipient.id === req.user.id) {
+      return res.status(400).json({
+        message: 'You cannot transfer a product to yourself'
+      })
+    }
+
+    const pendingTransfer = await Transfer.findOne({
+      productId,
+      status: 'Pending'
+    }).lean()
+
+    if (pendingTransfer) {
+      return res.status(409).json({
+        message: 'A transfer request is already pending for this product'
+      })
+    }
+
+    const transfer = {
+      id: randomUUID(),
+      productId,
+      productName: product.name,
+      fromUserId: req.user.id,
+      fromEmail: req.user.email,
+      toUserId: recipient.id,
+      toEmail: recipient.email,
+      status: 'Pending',
+      createdAt: new Date().toISOString()
+    }
+
+    await Transfer.create({ ...transfer, _id: transfer.id })
+
+    res.status(201).json({
+      message: 'Ownership transfer request sent successfully',
+      transfer
     })
+  } catch (error) {
+    console.error('Create transfer error:', error)
+    res.status(500).json({ message: 'Unable to send transfer request' })
   }
-
-  const products = readData(productsFile)
-  const users = readData(usersFile)
-  const transfers = readData(transfersFile)
-
-  const product = products.find(
-    p => p._id === productId && p.userId === req.user.id
-  )
-
-  if (!product) {
-    return res.status(404).json({ message: 'Your product was not found' })
-  }
-
-  const recipient = users.find(
-    u => u.email === recipientEmail.trim().toLowerCase()
-  )
-
-  if (!recipient) {
-    return res.status(404).json({
-      message: 'Recipient account does not exist. Ask them to register first.'
-    })
-  }
-
-  if (recipient.id === req.user.id) {
-    return res.status(400).json({
-      message: 'You cannot transfer a product to yourself'
-    })
-  }
-
-  if (transfers.some(t => t.productId === productId && t.status === 'Pending')) {
-    return res.status(409).json({
-      message: 'A transfer request is already pending for this product'
-    })
-  }
-
-  const transfer = {
-    id: randomUUID(),
-    productId,
-    productName: product.name,
-    fromUserId: req.user.id,
-    fromEmail: req.user.email,
-    toUserId: recipient.id,
-    toEmail: recipient.email,
-    status: 'Pending',
-    createdAt: new Date().toISOString()
-  }
-
-  transfers.push(transfer)
-  saveData(transfersFile, transfers)
-
-  res.status(201).json({
-    message: 'Ownership transfer request sent successfully',
-    transfer
-  })
 })
 
 // INCOMING TRANSFERS
-app.get('/api/transfers/incoming', authenticate, (req, res) => {
-  res.json(readData(transfersFile).filter(
-    t => t.toUserId === req.user.id && t.status === 'Pending'
-  ))
+app.get('/api/transfers/incoming', authenticate, async (req, res) => {
+  try {
+    const transfers = await Transfer.find({
+      toUserId: req.user.id,
+      status: 'Pending'
+    }).lean()
+    res.json(transfers)
+  } catch (error) {
+    console.error('Incoming transfers error:', error)
+    res.status(500).json({ message: 'Unable to load incoming transfers' })
+  }
 })
 
 // ACCEPT TRANSFER
-app.post('/api/transfers/:id/accept', authenticate, (req, res) => {
-  const transfers = readData(transfersFile)
-  const products = readData(productsFile)
-  const users = readData(usersFile)
+app.post('/api/transfers/:id/accept', authenticate, async (req, res) => {
+  try {
+    const transfer = await Transfer.findOne({
+      id: req.params.id,
+      toUserId: req.user.id,
+      status: 'Pending'
+    }).lean()
 
-  const transfer = transfers.find(
-    t => t.id === req.params.id &&
-      t.toUserId === req.user.id &&
-      t.status === 'Pending'
-  )
+    if (!transfer) {
+      return res.status(404).json({ message: 'Pending transfer request not found' })
+    }
 
-  if (!transfer) {
-    return res.status(404).json({ message: 'Pending transfer request not found' })
-  }
+    const product = await Product.findOne({
+      _id: transfer.productId,
+      userId: transfer.fromUserId
+    }).lean()
 
-  const product = products.find(
-    p => p._id === transfer.productId && p.userId === transfer.fromUserId
-  )
+    if (!product) {
+      return res.status(409).json({
+        message: 'Product is no longer owned by the sender. Transfer cancelled.'
+      })
+    }
 
-  if (!product) {
-    return res.status(409).json({
-      message: 'Product is no longer owned by the sender. Transfer cancelled.'
-    })
-  }
+    const previousOwner = await User.findOne({ id: transfer.fromUserId }).lean()
+    const newOwner = await User.findOne({ id: transfer.toUserId }).lean()
+    const now = new Date().toISOString()
 
-  const previousOwner = users.find(u => u.id === transfer.fromUserId)
-  const newOwner = users.find(u => u.id === transfer.toUserId)
-  const now = new Date().toISOString()
+    if (!Array.isArray(product.ownershipHistory)) {
+      product.ownershipHistory = []
+    }
 
-  if (!Array.isArray(product.ownershipHistory)) {
-    product.ownershipHistory = []
-  }
+    if (product.ownershipHistory.length === 0) {
+      product.ownershipHistory.push({
+        event: 'Original Registration',
+        ownerId: transfer.fromUserId,
+        ownerName: previousOwner?.name || 'Original Owner',
+        ownerEmail: previousOwner?.email || transfer.fromEmail,
+        date: product.createdAt || null
+      })
+    }
 
-  if (product.ownershipHistory.length === 0) {
     product.ownershipHistory.push({
-      event: 'Original Registration',
-      ownerId: transfer.fromUserId,
-      ownerName: previousOwner?.name || 'Original Owner',
-      ownerEmail: previousOwner?.email || transfer.fromEmail,
-      date: product.createdAt || null
+      event: 'Ownership Transferred',
+      fromOwnerId: transfer.fromUserId,
+      fromOwnerName: previousOwner?.name || 'Previous Owner',
+      fromEmail: previousOwner?.email || transfer.fromEmail,
+      toOwnerId: transfer.toUserId,
+      toOwnerName: newOwner?.name || 'New Owner',
+      toEmail: newOwner?.email || transfer.toEmail,
+      date: now
     })
+
+    product.userId = req.user.id
+    product.previousOwnerId = transfer.fromUserId
+    product.transferredAt = now
+
+    await Product.replaceOne({ _id: product._id }, product)
+    await Transfer.updateOne(
+      { _id: transfer._id },
+      { $set: { status: 'Accepted', acceptedAt: now } }
+    )
+
+    res.json({
+      message: 'Product ownership transferred successfully',
+      product: { ...product, ...getProductPrices(product) }
+    })
+  } catch (error) {
+    console.error('Accept transfer error:', error)
+    res.status(500).json({ message: 'Unable to accept transfer' })
   }
-
-  product.ownershipHistory.push({
-    event: 'Ownership Transferred',
-    fromOwnerId: transfer.fromUserId,
-    fromOwnerName: previousOwner?.name || 'Previous Owner',
-    fromEmail: previousOwner?.email || transfer.fromEmail,
-    toOwnerId: transfer.toUserId,
-    toOwnerName: newOwner?.name || 'New Owner',
-    toEmail: newOwner?.email || transfer.toEmail,
-    date: now
-  })
-
-  product.userId = req.user.id
-  product.previousOwnerId = transfer.fromUserId
-  product.transferredAt = now
-  transfer.status = 'Accepted'
-  transfer.acceptedAt = now
-
-  saveData(productsFile, products)
-  saveData(transfersFile, transfers)
-
-  res.json({
-    message: 'Product ownership transferred successfully',
-    product: { ...product, ...getProductPrices(product) }
-  })
 })
 
 // REJECT TRANSFER
-app.post('/api/transfers/:id/reject', authenticate, (req, res) => {
-  const transfers = readData(transfersFile)
+app.post('/api/transfers/:id/reject', authenticate, async (req, res) => {
+  try {
+    const transfer = await Transfer.findOne({
+      id: req.params.id,
+      toUserId: req.user.id,
+      status: 'Pending'
+    }).lean()
 
-  const transfer = transfers.find(
-    t => t.id === req.params.id &&
-      t.toUserId === req.user.id &&
-      t.status === 'Pending'
-  )
+    if (!transfer) {
+      return res.status(404).json({ message: 'Pending transfer request not found' })
+    }
 
-  if (!transfer) {
-    return res.status(404).json({ message: 'Pending transfer request not found' })
+    await Transfer.updateOne(
+      { _id: transfer._id },
+      { $set: { status: 'Rejected' } }
+    )
+
+    res.json({ message: 'Transfer request rejected' })
+  } catch (error) {
+    console.error('Reject transfer error:', error)
+    res.status(500).json({ message: 'Unable to reject transfer' })
   }
-
-  transfer.status = 'Rejected'
-  saveData(transfersFile, transfers)
-  res.json({ message: 'Transfer request rejected' })
 })
 
 // OWNERSHIP HISTORY
-app.get('/api/products/:id/history', authenticate, (req, res) => {
+
+app.get('/api/products/:id/history', authenticate, async (req, res) => {
   try {
-    const products = readData(productsFile)
-    const users = readData(usersFile)
-    const transfers = readData(transfersFile)
+    const product = await Product.findById(req.params.id).lean()
 
-    const product = products.find(p => p._id === req.params.id)
+    if (!product) {
+      return res.status(404).json({
+        message: 'Product not found'
+      })
+    }
 
-    if (!product) return res.status(404).json({ message: 'Product not found' })
-
-    if (product.userId !== req.user.id) {
+    if (String(product.userId) !== String(req.user.id)) {
       return res.status(403).json({
         message: 'Only the current owner can view this history'
       })
     }
 
-    const accepted = transfers
-      .filter(t => t.productId === product._id && t.status === 'Accepted')
-      .sort((a, b) =>
-        new Date(a.acceptedAt || a.createdAt) -
-        new Date(b.acceptedAt || b.createdAt)
-      )
+    const accepted = await Transfer.find({
+      productId: product._id,
+      status: 'Accepted'
+    }).sort({ acceptedAt: 1, createdAt: 1 }).lean()
 
     const history = []
 
-    if (accepted.length) {
+    if (accepted.length > 0) {
       const first = accepted[0]
-      const original = users.find(u => u.id === first.fromUserId)
+      const original = await User.findOne({
+        id: first.fromUserId
+      }).lean()
 
       history.push({
         event: 'Original Registration',
         ownerName: original?.name || 'Original Owner',
         ownerEmail: original?.email || first.fromEmail || '',
-        date: product.createdAt || first.createdAt
+        date: product.createdAt || first.createdAt || null
       })
 
-      accepted.forEach(t => {
-        const from = users.find(u => u.id === t.fromUserId)
-        const to = users.find(u => u.id === t.toUserId)
+      for (const transfer of accepted) {
+        const from = await User.findOne({
+          id: transfer.fromUserId
+        }).lean()
+
+        const to = await User.findOne({
+          id: transfer.toUserId
+        }).lean()
 
         history.push({
           event: 'Ownership Transferred',
           fromOwnerName: from?.name || 'Previous Owner',
-          fromEmail: from?.email || t.fromEmail || '',
+          fromEmail: from?.email || transfer.fromEmail || '',
           toOwnerName: to?.name || 'New Owner',
-          toEmail: to?.email || t.toEmail || '',
-          date: t.acceptedAt || t.createdAt
+          toEmail: to?.email || transfer.toEmail || '',
+          date: transfer.acceptedAt || transfer.createdAt || null
         })
-      })
+      }
     } else {
-      const owner = users.find(u => u.id === product.userId)
+      const owner = await User.findOne({
+        id: product.userId
+      }).lean()
+
       history.push({
         event: 'Original Registration',
         ownerName: owner?.name || 'Product Owner',
@@ -613,34 +744,34 @@ app.get('/api/products/:id/history', authenticate, (req, res) => {
       })
     }
 
-    const currentOwner = users.find(u => u.id === product.userId)
+    const currentOwner = await User.findOne({
+      id: product.userId
+    }).lean()
 
-    res.json({
-      product: {
-        id: product._id,
-        name: product.name,
-        brand: product.brand,
-        ...getProductPrices(product)
-      },
-      currentOwner: currentOwner?.name || 'Current Owner',
+    res.set('Cache-Control', 'no-store')
+
+    return res.status(200).json({
+      product,
+      currentOwner: currentOwner?.name || 'Not available',
       currentOwnerEmail: currentOwner?.email || '',
       totalOwnershipRecords: history.length,
       history
     })
+
   } catch (error) {
-    console.error(error)
-    res.status(500).json({ message: 'Failed to load ownership history' })
+    console.error('Ownership history error:', error)
+
+    return res.status(500).json({
+      message: 'Unable to load ownership history'
+    })
   }
 })
 
-// PUBLIC QR VERIFICATION
-app.get('/api/verify/:id', (req, res) => {
-  try {
-    const products = readData(productsFile)
-    const users = readData(usersFile)
-    const transfers = readData(transfersFile)
 
-    const product = products.find(p => p._id === req.params.id)
+// PUBLIC QR VERIFICATION
+app.get('/api/verify/:id', async (req, res) => {
+  try {
+    const product = await Product.findOne({ _id: req.params.id }).lean()
 
     if (!product) {
       return res.status(404).json({
@@ -649,7 +780,11 @@ app.get('/api/verify/:id', (req, res) => {
       })
     }
 
-    const currentOwner = users.find(u => u.id === product.userId)
+    const currentOwner = await User.findOne({ id: product.userId }).lean()
+    const acceptedTransfers = await Transfer.find({
+      productId: product._id,
+      status: 'Accepted'
+    }).sort({ acceptedAt: 1, createdAt: 1 }).lean()
 
     const serial = product.serialNumber || ''
     const maskedSerial =
@@ -660,13 +795,8 @@ app.get('/api/verify/:id', (req, res) => {
         return { expiryDate: null, status: 'Unknown' }
       }
 
-      const match = String(purchaseDate).match(
-        /^(\d{4})-(\d{2})-(\d{2})/
-      )
-
-      if (!match) {
-        return { expiryDate: null, status: 'Unknown' }
-      }
+      const match = String(purchaseDate).match(/^(\d{4})-(\d{2})-(\d{2})/)
+      if (!match) return { expiryDate: null, status: 'Unknown' }
 
       const year = Number(match[1])
       const month = Number(match[2]) - 1
@@ -686,11 +816,7 @@ app.get('/api/verify/:id', (req, res) => {
       ).getUTCDate()
 
       const expiryDay = Math.min(day, lastDay)
-
-      const expiry = new Date(
-        Date.UTC(expiryYear, expiryMonth, expiryDay)
-      )
-
+      const expiry = new Date(Date.UTC(expiryYear, expiryMonth, expiryDay))
       const expiryDate = expiry.toISOString().slice(0, 10)
       const today = new Date().toISOString().slice(0, 10)
 
@@ -705,23 +831,13 @@ app.get('/api/verify/:id', (req, res) => {
       product.warrantyMonths
     )
 
-    const acceptedTransfers = transfers
-      .filter(t =>
-        t.productId === product._id &&
-        t.status === 'Accepted'
-      )
-      .sort((a, b) =>
-        new Date(a.acceptedAt || a.createdAt) -
-        new Date(b.acceptedAt || b.createdAt)
-      )
-
     const ownershipHistory = []
 
     if (acceptedTransfers.length > 0) {
       const firstTransfer = acceptedTransfers[0]
-      const originalOwner = users.find(
-        u => u.id === firstTransfer.fromUserId
-      )
+      const originalOwner = await User.findOne({
+        id: firstTransfer.fromUserId
+      }).lean()
 
       ownershipHistory.push({
         event: 'Original Registration',
@@ -736,14 +852,9 @@ app.get('/api/verify/:id', (req, res) => {
           null
       })
 
-      acceptedTransfers.forEach(transfer => {
-        const fromOwner = users.find(
-          u => u.id === transfer.fromUserId
-        )
-
-        const toOwner = users.find(
-          u => u.id === transfer.toUserId
-        )
+      for (const transfer of acceptedTransfers) {
+        const fromOwner = await User.findOne({ id: transfer.fromUserId }).lean()
+        const toOwner = await User.findOne({ id: transfer.toUserId }).lean()
 
         ownershipHistory.push({
           event: 'Ownership Transferred',
@@ -751,7 +862,7 @@ app.get('/api/verify/:id', (req, res) => {
           toOwnerName: toOwner?.name || 'New Owner',
           date: transfer.acceptedAt || transfer.createdAt || null
         })
-      })
+      }
     } else {
       const originalRecord = product.ownershipHistory?.[0]
 
@@ -773,7 +884,6 @@ app.get('/api/verify/:id', (req, res) => {
     res.json({
       verified: true,
       message: 'Product successfully verified by ElectroProof',
-
       product: {
         id: product._id,
         name: product.name,
@@ -785,20 +895,16 @@ app.get('/api/verify/:id', (req, res) => {
         image: product.image || null,
         ...prices
       },
-
       currentOwner: currentOwner?.name || 'Owner information unavailable',
-
       warranty: {
         expiryDate: warranty.expiryDate,
         status: warranty.status
       },
-
       totalOwnershipRecords: ownershipHistory.length,
       ownershipHistory
     })
   } catch (error) {
     console.error('Public verification error:', error)
-
     res.status(500).json({
       verified: false,
       message: 'Unable to verify product at this time'
@@ -819,6 +925,22 @@ app.use((error, req, res, next) => {
   next()
 })
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`ElectroProof Backend running on port ${PORT}`)
-})
+async function startServer() {
+  try {
+    await mongoose.connect(MONGO_URI, {
+      serverSelectionTimeoutMS: 10000
+    })
+    console.log('Connected to MongoDB:', mongoose.connection.name)
+
+    await migrateLegacyJsonOnce()
+
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`ElectroProof Backend running on port ${PORT}`)
+    })
+  } catch (error) {
+    console.error('MongoDB startup error:', error.message)
+    process.exit(1)
+  }
+}
+
+startServer()

@@ -1,3 +1,4 @@
+
 import { useState, useEffect } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import Verify from './Verify'
@@ -43,7 +44,6 @@ function App() {
   const [purchaseDate, setPurchaseDate] = useState('')
   const [warrantyMonths, setWarrantyMonths] = useState('12')
 
-  // NEW PRICE FIELDS
   const [purchasePrice, setPurchasePrice] = useState('')
   const [resalePrice, setResalePrice] = useState('')
   const [condition, setCondition] = useState('Good')
@@ -82,7 +82,14 @@ function App() {
     try {
       setLoading(true)
       const data = await request('/api/products')
-      setProducts(data)
+
+      setProducts(
+        Array.isArray(data)
+          ? data.filter(p => p && typeof p === 'object')
+          : Array.isArray(data.products)
+            ? data.products.filter(p => p && typeof p === 'object')
+            : []
+      )
     } catch (error) {
       setMessage(error.message)
     } finally {
@@ -93,7 +100,7 @@ function App() {
   async function loadTransfers() {
     try {
       const data = await request('/api/transfers/incoming')
-      setTransfers(data)
+      setTransfers(Array.isArray(data) ? data.filter(Boolean) : [])
     } catch (error) {
       setMessage(error.message)
     }
@@ -106,7 +113,31 @@ function App() {
 
     try {
       const data = await request(`/api/products/${product._id}/history`)
-      setOwnershipHistory(data)
+
+      const history = Array.isArray(data)
+        ? data
+        : Array.isArray(data.history)
+          ? data.history
+          : []
+
+      const lastRecord = history[history.length - 1]
+
+      setOwnershipHistory({
+        product: data.product || product,
+        currentOwner:
+          data.currentOwner ||
+          lastRecord?.toOwnerName ||
+          lastRecord?.ownerName ||
+          'Not available',
+        currentOwnerEmail:
+          data.currentOwnerEmail ||
+          lastRecord?.toEmail ||
+          lastRecord?.ownerEmail ||
+          '',
+        totalOwnershipRecords:
+          data.totalOwnershipRecords ?? history.length,
+        history
+      })
     } catch (error) {
       setHistoryError(error.message)
     } finally {
@@ -117,24 +148,8 @@ function App() {
   function closeOwnershipHistory() {
     setOwnershipHistory(null)
     setHistoryError('')
+    setHistoryLoading(false)
   }
-
-  useEffect(() => {
-    if (!token) {
-      setUser(null)
-      setProducts([])
-      setTransfers([])
-      return
-    }
-
-    request('/api/auth/me')
-      .then(data => setUser(data))
-      .catch(() => {
-        localStorage.removeItem('electroproof_token')
-        setToken(null)
-        setUser(null)
-      })
-  }, [token])
 
   useEffect(() => {
     if (user) {
@@ -198,11 +213,9 @@ function App() {
     setSerialNumber('')
     setPurchaseDate('')
     setWarrantyMonths('12')
-
     setPurchasePrice('')
     setResalePrice('')
     setCondition('Good')
-
     setEditingId(null)
     setImageFile(null)
     setImagePreview('')
@@ -241,8 +254,6 @@ function App() {
     formData.append('serialNumber', serialNumber)
     formData.append('purchaseDate', purchaseDate)
     formData.append('warrantyMonths', warrantyMonths)
-
-    // NEW PRICE FIELDS
     formData.append('purchasePrice', purchasePrice)
     formData.append('resalePrice', resalePrice)
     formData.append('condition', condition)
@@ -257,14 +268,12 @@ function App() {
           method: 'PUT',
           body: formData
         })
-
         setMessage('Product updated successfully!')
       } else {
         await request('/api/products', {
           method: 'POST',
           body: formData
         })
-
         setMessage('Product registered successfully!')
       }
 
@@ -283,7 +292,6 @@ function App() {
     setPurchaseDate(product.purchaseDate || '')
     setWarrantyMonths(String(product.warrantyMonths || 12))
 
-    // Load saved price details
     setPurchasePrice(
       product.purchasePrice !== undefined && product.purchasePrice !== null
         ? String(product.purchasePrice)
@@ -297,7 +305,6 @@ function App() {
     )
 
     setCondition(product.condition || 'Good')
-
     setEditingId(product._id)
     setImageFile(null)
 
@@ -371,37 +378,35 @@ function App() {
   }
 
   function getWarrantyStatus(product) {
-    if (!product.purchaseDate) return 'Unknown'
+    if (!product || !product.purchaseDate) return 'Unknown'
 
     const purchase = new Date(product.purchaseDate)
-    const expiry = new Date(purchase)
+    if (Number.isNaN(purchase.getTime())) return 'Unknown'
 
-    expiry.setMonth(
-      expiry.getMonth() + Number(product.warrantyMonths || 12)
-    )
+    const expiry = new Date(purchase)
+    expiry.setMonth(expiry.getMonth() + Number(product.warrantyMonths || 12))
 
     const today = new Date()
     today.setHours(0, 0, 0, 0)
 
-    const daysLeft = Math.ceil(
-      (expiry - today) / (1000 * 60 * 60 * 24)
-    )
+    const daysLeft = Math.ceil((expiry - today) / (1000 * 60 * 60 * 24))
 
     if (daysLeft < 0) return 'Expired'
     if (daysLeft <= 30) return 'Expiring Soon'
-
     return 'Active'
   }
 
   function getImageUrl(product) {
     const image = product.image || product.imageUrl || ''
-
     if (!image) return ''
-
     return image.startsWith('http') ? image : `${API}${image}`
   }
 
-  const filteredProducts = products.filter(product => {
+  const safeProducts = products.filter(
+    product => product && typeof product === 'object'
+  )
+
+  const filteredProducts = safeProducts.filter(product => {
     const status = getWarrantyStatus(product)
 
     const matchesSearch = [
@@ -409,21 +414,21 @@ function App() {
       product.brand,
       product.serialNumber
     ].some(value =>
-      (value || '').toLowerCase().includes(search.toLowerCase())
+      String(value || '').toLowerCase().includes(search.toLowerCase())
     )
 
     return matchesSearch && (filter === 'All' || status === filter)
   })
 
-  const activeCount = products.filter(
+  const activeCount = safeProducts.filter(
     p => getWarrantyStatus(p) === 'Active'
   ).length
 
-  const expiringCount = products.filter(
+  const expiringCount = safeProducts.filter(
     p => getWarrantyStatus(p) === 'Expiring Soon'
   ).length
 
-  const expiredCount = products.filter(
+  const expiredCount = safeProducts.filter(
     p => getWarrantyStatus(p) === 'Expired'
   ).length
 
@@ -436,7 +441,6 @@ function App() {
       <div style={styles.authPage}>
         <form onSubmit={handleAuth} style={styles.authCard}>
           <h1 style={styles.authLogo}>ElectroProof</h1>
-
           <p style={styles.subtitle}>
             Digital Product Ownership & Warranty Management
           </p>
@@ -519,7 +523,6 @@ function App() {
           <span>
             Welcome, <strong>{user.name}</strong>
           </span>
-
           <button onClick={logout} style={styles.logoutButton}>
             Logout
           </button>
@@ -628,8 +631,6 @@ function App() {
               required
             />
 
-            {/* NEW PRICE INPUTS */}
-
             <div style={styles.priceSection}>
               <h3 style={styles.priceHeading}>Product Price Details</h3>
 
@@ -672,9 +673,7 @@ function App() {
                 onChange={e => setCondition(e.target.value)}
               >
                 {['Excellent', 'Good', 'Fair', 'Poor'].map(item => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
+                  <option key={item} value={item}>{item}</option>
                 ))}
               </select>
 
@@ -738,9 +737,7 @@ function App() {
           <h2>Incoming Ownership Requests</h2>
 
           {transfers.length === 0 && (
-            <p style={styles.empty}>
-              No pending transfer requests.
-            </p>
+            <p style={styles.empty}>No pending transfer requests.</p>
           )}
 
           {transfers.map(transfer => (
@@ -748,9 +745,7 @@ function App() {
               <div>
                 <h3>{transfer.productName}</h3>
                 <p>From: {transfer.fromEmail}</p>
-                <p>
-                  Status: <strong>Pending</strong>
-                </p>
+                <p>Status: <strong>Pending</strong></p>
               </div>
 
               <div style={styles.actions}>
@@ -828,8 +823,6 @@ function App() {
                   <p><strong>Serial Number:</strong> {product.serialNumber}</p>
                   <p><strong>Purchase Date:</strong> {product.purchaseDate}</p>
                   <p><strong>Warranty:</strong> {product.warrantyMonths} months</p>
-
-                  {/* NEW PRICE DISPLAY */}
 
                   <div style={styles.productPriceBox}>
                     <h4>Product Value Details</h4>
@@ -911,7 +904,6 @@ function App() {
                           size={180}
                           level="M"
                         />
-
                         <p><strong>{product.name}</strong></p>
                         <p>Scan to verify product registration</p>
                         <small>ElectroProof Product Verification</small>
@@ -981,7 +973,7 @@ function App() {
             {historyLoading && <p>Loading ownership history...</p>}
             {historyError && <p style={styles.error}>{historyError}</p>}
 
-            {ownershipHistory && (
+            {ownershipHistory?.product && (
               <>
                 <div style={styles.historyProduct}>
                   <h3>{ownershipHistory.product.name}</h3>
@@ -989,7 +981,9 @@ function App() {
 
                   <p>
                     Current Owner:{' '}
-                    <strong>{ownershipHistory.currentOwner}</strong>
+                    <strong>
+                      {ownershipHistory.currentOwner || 'Not available'}
+                    </strong>
                   </p>
 
                   {ownershipHistory.currentOwnerEmail && (
@@ -998,7 +992,10 @@ function App() {
 
                   <p>
                     Ownership Records:{' '}
-                    {ownershipHistory.totalOwnershipRecords}
+                    <strong>
+                      {ownershipHistory.totalOwnershipRecords ??
+                        ownershipHistory.history?.length ?? 0}
+                    </strong>
                   </p>
 
                   {ownershipHistory.product.purchasePrice !== undefined && (
